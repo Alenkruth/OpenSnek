@@ -248,6 +248,8 @@ import OpenSnekCore
         return selectedDevice.supportedSoftwareLightingPresets
     }
 
+    var supportedPollRates: [Int] { deviceStore.selectedDevice?.supportedPollRates ?? [125, 500, 1000] }
+
     var visibleOnboardProfileCount: Int {
         let deviceCount = deviceStore.selectedDevice?.onboard_profile_count ?? 1
         let stateCount = deviceStore.state?.onboard_profile_count ?? 1
@@ -629,7 +631,7 @@ import OpenSnekCore
 
     func stopSoftwareLighting() async { await editorController.stopSoftwareLighting() }
 
-    func updateConnectBehavior(_ behavior: DeviceConnectBehavior) { editorController.updateConnectBehavior(behavior) }
+    func updateConnectBehavior(_ behavior: DeviceConnectBehavior) async { await editorController.updateConnectBehavior(behavior) }
 
     func updateLightingZoneEditMode(_ mode: LightingZoneEditMode) { editorController.updateLightingZoneEditMode(mode) }
 
@@ -660,6 +662,16 @@ import OpenSnekCore
     func updateLightingWaveDirection(_ direction: LightingWaveDirection) { editorController.updateLightingWaveDirection(direction) }
 
     func updateLightingReactiveSpeed(_ speed: Int) { editorController.updateLightingReactiveSpeed(speed) }
+
+    func buttonBinding(for slot: Int) -> ButtonBindingDraft { editableButtonBindings[slot] ?? editorController.defaultButtonBinding(for: slot) }
+
+    func saveButtonBinding(_ draft: ButtonBindingDraft, for slot: Int) {
+        guard deviceStore.selectedDevice != nil, deviceStore.visibleButtonSlots.contains(where: { $0.slot == slot }), deviceStore.isButtonSlotEditable(slot), !isButtonProfileOperationInFlight, !isOnboardProfileLoadInFlight,
+            ButtonBindingSupport.availableButtonBindingKinds(for: slot, profileID: selectedDeviceProfileID).contains(draft.kind), draft != buttonBinding(for: slot)
+        else { return }
+        editableButtonBindings[slot] = draft
+        editorController.handleButtonWorkspaceDidChange(slot: slot)
+    }
 
     func buttonBindingKind(for slot: Int) -> ButtonBindingKind { editorController.buttonBindingKind(for: slot) }
 

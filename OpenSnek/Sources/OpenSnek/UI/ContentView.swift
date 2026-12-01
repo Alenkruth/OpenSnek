@@ -8,14 +8,24 @@ struct ContentView: View {
     let editorStore: EditorStore
     let runtimeStore: RuntimeStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.controlActiveState) private var controlActiveState
+    @State private var showsSettings = false
     @State private var dismissedPermissionNoticeKey: String?
 
     var body: some View {
         NavigationSplitView {
-            DeviceSidebarView(deviceStore: deviceStore).navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
+            DeviceSidebarView(deviceStore: deviceStore, showsSettings: $showsSettings).navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
-            detail
-        }.navigationSplitViewStyle(.automatic).task {
+            ZStack {
+                LinearGradient(colors: [Color(hex: 0x0E1218), Color(hex: 0x121D15)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+                if showsSettings { SettingsView(deviceStore: deviceStore, runtimeStore: runtimeStore) } else { detail }
+            }
+        }.navigationSplitViewStyle(.automatic).onChange(of: runtimeStore.settingsRequested && controlActiveState == .key, initial: true) { _, requested in
+            if requested {
+                showsSettings = true
+                runtimeStore.settingsRequested = false
+            }
+        }.task {
             await runtimeStore.start()
             await runtimeStore.refreshHIDAccessStatus(forceRefresh: false)
         }.onChange(of: deviceStore.selectedDeviceID) { _, _ in
@@ -32,9 +42,7 @@ struct ContentView: View {
     }
 
     private var detail: some View {
-        ZStack {
-            LinearGradient(colors: [Color(hex: 0x0E1218), Color(hex: 0x121D15)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
-
+        Group {
             if let selected = deviceStore.selectedDevice {
                 if deviceStore.selectedDeviceIsStrictlyUnsupported || deviceStore.selectedDeviceIsUnsupportedUSB {
                     GenericDeviceDetailView(deviceStore: deviceStore, selected: selected)
@@ -78,14 +86,12 @@ struct ContentView: View {
     }
 
     private var permissionGuidanceDetailLines: [String] {
-        ["Open Input Monitoring settings and turn on OpenSnek.", "If it still looks stuck, use Reset Permissions and try again.", "After changing the permission, quit and reopen OpenSnek.", "Current app host: \(runtimeStore.hidAccessStatus.hostLabel)"]
+        ["Open Input Monitoring settings and turn on OpenSnek.", "If it still looks stuck, use Reset Permissions and try again.", "After granting permission, refresh status; quit and reopen OpenSnek if required.", "Current app host: \(runtimeStore.hidAccessStatus.hostLabel)"]
     }
 
     private var activePermissionNoticeKey: String? {
-        guard runtimeStore.hidAccessStatus.isDenied, let selectedDevice = deviceStore.selectedDevice else { return nil }
-        if selectedDevice.transport == .bluetooth, deviceStore.selectedDeviceSupportsPassiveDPIInput { return "bt:\(selectedDevice.id):\(runtimeStore.hidAccessStatus.authorization.rawValue)" }
-        if selectedDevice.transport == .usb, isInputMonitoringError(deviceStore.errorMessage) { return "usb:\(selectedDevice.id):\(runtimeStore.hidAccessStatus.authorization.rawValue)" }
-        return nil
+        guard runtimeStore.hidAccessStatus.isDenied else { return nil }
+        return "hid:\(runtimeStore.hidAccessStatus.hostLabel):\(runtimeStore.hidAccessStatus.authorization.rawValue)"
     }
 
     private var shouldShowPermissionNotice: Bool {
@@ -93,25 +99,15 @@ struct ContentView: View {
         return dismissedPermissionNoticeKey != activePermissionNoticeKey
     }
 
-    private var showsBluetoothHIDAccessCallout: Bool {
-        guard runtimeStore.hidAccessStatus.isDenied else { return false }
-        guard let selectedDevice = deviceStore.selectedDevice, selectedDevice.transport == .bluetooth else { return false }
-        return deviceStore.selectedDeviceSupportsPassiveDPIInput && shouldShowPermissionNotice
-    }
+    var showsHIDAccessCallout: Bool { shouldShowPermissionNotice }
 
     private var showsUSBAccessCallout: Bool {
-        guard deviceStore.selectedDevice?.transport == .usb else { return false }
-        if isInputMonitoringError(deviceStore.errorMessage) { return shouldShowPermissionNotice }
+        guard deviceStore.selectedDevice?.transport == .usb, !runtimeStore.hidAccessStatus.isDenied else { return false }
         if shouldSuppressTelemetryNoticeDuringConnectionRecovery { return false }
         if shouldSuppressUSBTelemetryLimitedNotice { return false }
         if deviceStore.warningMessage != nil { return true }
         guard let state = deviceStore.state, let device = deviceStore.selectedDevice else { return false }
         return ContentNoticePresentation.shouldShowUSBTelemetryLimitedCallout(state: state, profile: DeviceProfiles.resolve(vendorID: device.vendor_id, productID: device.product_id, transport: device.transport))
-    }
-
-    private var usbCalloutTitle: String {
-        if isInputMonitoringError(deviceStore.errorMessage) { return "USB Access Blocked" }
-        return "USB Telemetry Limited"
     }
 
     private var usbCalloutMessage: String {
@@ -122,10 +118,10 @@ struct ContentView: View {
     private var noticeItems: [NoticeItem] {
         var notices: [NoticeItem] = []
 
-        if showsBluetoothHIDAccessCallout, let selectedDevice = deviceStore.selectedDevice {
+        if showsHIDAccessCallout {
             notices.append(
                 NoticeItem(
-                    title: "Allow Input Monitoring", message: "OpenSnek can talk to \(selectedDevice.product_name), but macOS is still blocking the permission that lets instant on-device DPI changes show up right away.", detailLines: permissionGuidanceDetailLines, tone: .permission,
+                    title: "Allow Input Monitoring", message: "Hardware access is paused until Input Monitoring is granted.", detailLines: permissionGuidanceDetailLines, tone: .permission,
                     actions: [
                         NoticeAction(title: "Open Settings", isProminent: true) { PermissionSupport.openInputMonitoringSettings() }, NoticeAction(title: "Reset Permissions") { Task { await runtimeStore.resetAllPermissions() } },
                         NoticeAction(title: "Refresh") {
@@ -138,27 +134,17 @@ struct ContentView: View {
         }
 
         if showsUSBAccessCallout {
-            var detailLines: [String] = []
-            var actions: [NoticeAction] = [
-                NoticeAction(title: "Refresh") {
-                    Task {
-                        await runtimeStore.refreshHIDAccessStatus(forceRefresh: true)
-                        await deviceStore.refreshDevices()
-                    }
-                }
-            ]
-
-            if isInputMonitoringError(deviceStore.errorMessage) {
-                detailLines = permissionGuidanceDetailLines
-                actions.insert(NoticeAction(title: "Open Settings", isProminent: true) { PermissionSupport.openInputMonitoringSettings() }, at: 0)
-                actions.insert(NoticeAction(title: "Reset Permissions") { Task { await runtimeStore.resetAllPermissions() } }, at: 1)
-                actions.append(NoticeAction(title: "Dismiss") { dismissedPermissionNoticeKey = activePermissionNoticeKey })
-            }
-
             notices.append(
                 NoticeItem(
-                    title: isInputMonitoringError(deviceStore.errorMessage) ? "Allow Input Monitoring" : usbCalloutTitle, message: isInputMonitoringError(deviceStore.errorMessage) ? "OpenSnek needs one more macOS permission before it can read all USB settings from this device." : usbCalloutMessage,
-                    detailLines: detailLines, tone: isInputMonitoringError(deviceStore.errorMessage) ? .permission : .warning, actions: actions))
+                    title: "USB Telemetry Limited", message: usbCalloutMessage, tone: .warning,
+                    actions: [
+                        NoticeAction(title: "Refresh") {
+                            Task {
+                                await runtimeStore.refreshHIDAccessStatus(forceRefresh: true)
+                                await deviceStore.refreshDevices()
+                            }
+                        }
+                    ]))
         }
 
         if let error = deviceStore.errorMessage, shouldShowSeparateErrorNotice { notices.append(NoticeItem(title: errorNoticeTitle(for: error), message: error, tone: .error, actions: [])) }
@@ -170,7 +156,7 @@ struct ContentView: View {
 
     private var shouldShowSeparateErrorNotice: Bool {
         guard deviceStore.errorMessage != nil else { return false }
-        if isInputMonitoringError(deviceStore.errorMessage), showsUSBAccessCallout { return false }
+        if isInputMonitoringError(deviceStore.errorMessage), runtimeStore.hidAccessStatus.isDenied { return false }
         if selectedDetailHandlesConnectionRecovery { return false }
         return true
     }

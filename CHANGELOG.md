@@ -6,11 +6,25 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- Multi-slot mice now offer Restore Last Profile on slot 1. Enable it in the profile picker to restore the base profile after Synapse changes it when the mouse reconnects with slot 1 active.
+
+- Added contributor-validated wired USB (`1532:00EB`) support for the Razer Basilisk V4 HyperSpeed, including extended `00:C0/40` polling at 125/250/500/1000 Hz, power settings, underglow lighting, and the nine standard and wheel-tilt button slots.
+- Added the built-in Wave lighting effect to Basilisk V4 HyperSpeed USB profiles (receiver and wired).
+- Added contributor-validated Bluetooth low-battery threshold control (`05 82`/`05 02`) for the Basilisk V4 HyperSpeed (`068E:00EC`).
 - Choose Stable, RC, or Nightly in Settings → Updates. Signed nightly builds are available on days when `main` has new commits.
+
+### Changed
+
+- The Buttons card shows each assignment in a compact row, with shaded groups by location and icons for the physical button and assigned mouse action. Select a button to edit its binding, shortcut, DPI clutch, or Turbo settings in a two-column sheet.
+- Forward and Back icons show slim buttons with rounded corners near the upper edge of the mouse’s side profile.
+- The device list shows a mouse icon beside each name, and the binding action picker shows a keyboard icon beside Keyboard.
+- Settings now opens in the main window from the borderless sidebar gear, the Settings menu item, or the Command-comma shortcut. Click the gear again or select a device to return.
 
 ### Fixed
 
+- Sized the Polling Rate segmented picker to fit four-option profiles (such as 125/250/500/1000 Hz on wired Basilisk V4 HyperSpeed) without clipping while preserving alignment on three-option profiles.
 - Suspended runtime polling, software lighting rendering and USB heartbeats, and HID presence hardware refreshes while macOS displays are asleep, including when OpenSnek starts with the displays off. On wake, OpenSnek reconciles deferred device events, restores software lighting after a USB reconnect, and retries interrupted button reads. In-flight onboard lighting restoration can finish.
+- Stopped hardware polling, USB heartbeat probes, and Bluetooth fallback retries when macOS Input Monitoring permission is denied, and added a permission check before resuming after display or system sleep. Granting permission while the display sleeps takes effect on wake.
 
 ## [1.5.1]
 

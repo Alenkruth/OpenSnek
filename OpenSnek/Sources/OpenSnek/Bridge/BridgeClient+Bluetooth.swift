@@ -172,6 +172,7 @@ extension BridgeClient {
             lighting = nil
             sleepTimeout = nil
         }
+        let lowBatteryThreshold = device.supportsLowBatteryThresholdControls ? (try? await btGetScalar(device: device, key: .lowBatteryThresholdGet, size: 1)) : nil
         let activeOnboardProfile = profile?.supportsMappedOnboardProfileCRUD == true ? (try? await btReadActiveOnboardProfileID(device: device)) ?? nil : nil
 
         let usbBatteryFallback = session.flatMap { try? getBattery($0, device) }
@@ -184,7 +185,7 @@ extension BridgeClient {
                 if let pairs = btStages?.pairs, active < pairs.count { return pairs[active] }
                 let value = values[active]
                 return DpiPair(x: value, y: value)
-            }(), dpi_stages: DpiStages(active_stage: btStages?.active, values: btStages?.values, pairs: btStages?.pairs), poll_rate: nil, sleep_timeout: sleepTimeout, device_mode: nil, active_onboard_profile: activeOnboardProfile,
+            }(), dpi_stages: DpiStages(active_stage: btStages?.active, values: btStages?.values, pairs: btStages?.pairs), poll_rate: nil, sleep_timeout: sleepTimeout, device_mode: nil, low_battery_threshold_raw: lowBatteryThreshold, active_onboard_profile: activeOnboardProfile,
             onboard_profile_count: profile?.supportsMappedOnboardProfileCRUD == true ? profile?.onboardProfileCount : nil, led_value: lighting, capabilities: Self.resolvedBluetoothStateCapabilities(profile: profile, supportsLighting: supportsLighting))
     }
 
@@ -222,7 +223,7 @@ extension BridgeClient {
         lastStateByDeviceID[deviceID]?.charging = rechargeableBluetoothBatteryByDeviceID[deviceID]?.charging
     }
 
-    func buildBluetoothDeltaState(device: MouseDevice, includeDpi: Bool, includeLighting: Bool, includePower: Bool) async throws -> MouseState {
+    func buildBluetoothDeltaState(device: MouseDevice, includeDpi: Bool, includeLighting: Bool, includePower: Bool, includeLowBatteryThreshold: Bool = false) async throws -> MouseState {
         let supportsLighting = device.showsLightingControls
         let btStages: BLEVendorProtocol.DpiStagesRead?
         if includeDpi { btStages = try await btGetDpiStages(device: device) } else { btStages = nil }
@@ -233,6 +234,8 @@ extension BridgeClient {
         let sleepTimeout: Int?
         if includePower { sleepTimeout = try await btGetScalar(device: device, key: .powerTimeoutGet, size: 2) } else { sleepTimeout = nil }
 
+        let lowBatteryThreshold = includeLowBatteryThreshold && device.supportsLowBatteryThresholdControls ? try await btGetScalar(device: device, key: .lowBatteryThresholdGet, size: 1) : nil
+
         let dpiPair: DpiPair? = {
             guard let active = btStages?.active, let values = btStages?.values, active >= 0, active < values.count else { return nil }
             if let pairs = btStages?.pairs, active < pairs.count { return pairs[active] }
@@ -242,7 +245,7 @@ extension BridgeClient {
 
         return MouseState(
             device: DeviceSummary(id: device.id, product_name: device.product_name, serial: device.serial, transport: device.transport, firmware: nil), connection: "Bluetooth", battery_percent: nil, charging: nil, dpi: dpiPair,
-            dpi_stages: DpiStages(active_stage: btStages?.active, values: btStages?.values, pairs: btStages?.pairs), poll_rate: nil, sleep_timeout: sleepTimeout, device_mode: nil, led_value: lighting,
+            dpi_stages: DpiStages(active_stage: btStages?.active, values: btStages?.values, pairs: btStages?.pairs), poll_rate: nil, sleep_timeout: sleepTimeout, device_mode: nil, low_battery_threshold_raw: lowBatteryThreshold, led_value: lighting,
             capabilities: Self.resolvedBluetoothStateCapabilities(profile: DeviceProfiles.resolve(vendorID: device.vendor_id, productID: device.product_id, transport: device.transport), supportsLighting: supportsLighting))
     }
 
@@ -253,12 +256,17 @@ extension BridgeClient {
 
     func btExchange(_ writes: [Data], timeout: TimeInterval = 0.8, device: MouseDevice? = nil, preferredPeripheralName: String? = nil) async throws -> [Data] {
         let start = Date()
-        await btAcquireExchangeLock()
-        defer { btReleaseExchangeLock() }
-
-        let result = try await btVendorClient.run(writes: writes, timeout: timeout, preferredPeripheralName: preferredPeripheralName ?? device?.product_name)
+        let result = try await performBluetoothExchange { try await btVendorClient.run(writes: writes, timeout: timeout, preferredPeripheralName: preferredPeripheralName ?? device?.product_name) }
         AppLog.debug("Bridge", "btExchange writes=\(writes.count) timeout=\(String(format: "%.2f", timeout))s " + "notifies=\(result.count) elapsed=\(String(format: "%.3f", Date().timeIntervalSince(start)))s")
         return result
+    }
+
+    func performBluetoothExchange(_ exchange: () async throws -> [Data]) async throws -> [Data] {
+        try requireHIDAccess()
+        await btAcquireExchangeLock()
+        defer { btReleaseExchangeLock() }
+        try requireHIDAccess()
+        return try await exchange()
     }
 
     func btAcquireExchangeLock() async {

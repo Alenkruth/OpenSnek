@@ -9,52 +9,63 @@ struct ButtonMappingTableCard: View {
     let editorStore: EditorStore
     let title: String
 
-    private var isBusy: Bool { editorStore.isButtonProfileOperationInFlight || editorStore.isOnboardProfileLoadInFlight }
+    @State private var edit: BindingEdit?
 
-    private var rows: [ButtonBindingRowModel] {
-        _ = editorStore.usbButtonProfilesRevision
-        return deviceStore.visibleButtonSlots.map { slot in
-            let kind = editorStore.buttonBindingKind(for: slot.slot)
-            let turboEnabled = editorStore.buttonBindingTurboEnabled(for: slot.slot)
-            let turboRate = editorStore.buttonBindingTurboRatePressesPerSecond(for: slot.slot)
-            return ButtonBindingRowModel(
-                slot: slot.slot, friendlyName: slot.friendlyName, group: slot.group, isEditable: deviceStore.isButtonSlotEditable(slot.slot) && !isBusy, selectedKind: kind, turboEligible: kind != .default && kind.supportsTurbo, clutchDPI: editorStore.buttonBindingClutchDPI(for: slot.slot),
-                keyboardHidKey: editorStore.buttonBindingHidKey(for: slot.slot), keyboardHidModifiers: editorStore.buttonBindingHidModifiers(for: slot.slot), supportsKeyboardModifierChords: deviceStore.selectedDevice.map { device in device.transport.supportsHIDBackedControls } ?? false,
-                turboEnabled: turboEnabled, turboRatePressesPerSecond: turboRate, notice: deviceStore.buttonSlotNotice(slot.slot))
-        }
-    }
+    private var isBusy: Bool { !deviceStore.selectedDeviceControlsEnabled || editorStore.isButtonProfileOperationInFlight || editorStore.isOnboardProfileLoadInFlight }
 
-    /// Rows preceded by the group name whose section they start, or `nil` when ungrouped or continuing the prior row's group.
-    private var rowsWithGroupHeaders: [(header: String?, row: ButtonBindingRowModel)] {
-        var previousGroup: String?
-        return rows.map { row in
-            let header = row.group != previousGroup ? row.group : nil
-            previousGroup = row.group
-            return (header, row)
-        }
+    private var sections: [(title: String, slots: [ButtonSlotDescriptor])] {
+        let slots = deviceStore.visibleButtonSlots
+        let groups = Dictionary(grouping: slots, by: \.locationGroup)
+        var seen = Set<String>()
+        return slots.map(\.locationGroup).filter { seen.insert($0).inserted }.map { ($0, groups[$0] ?? []) }
     }
 
     var body: some View {
         Card(title: title, accessibilityIdentifier: "button-mapping-card") {
-            VStack(alignment: .leading, spacing: 12) {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(rowsWithGroupHeaders, id: \.row.id) { entry in
-                        if let header = entry.header { ButtonGroupHeader(title: header) }
-                        ButtonBindingRow(editorStore: editorStore, row: entry.row)
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(sections, id: \.title) { section in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(section.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 2).accessibilityAddTraits(.isHeader)
+                        VStack(spacing: 0) {
+                            ForEach(section.slots) { slot in
+                                if slot.id != section.slots.first?.id { Divider().padding(.horizontal, 12) }
+                                bindingRow(slot)
+                            }
+                        }.background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
-
-                if !deviceStore.hiddenUnsupportedButtonSlots.isEmpty { UnsupportedButtonsFootnote(entries: deviceStore.hiddenUnsupportedButtonSlots) }
+                if !deviceStore.hiddenUnsupportedButtonSlots.isEmpty { UnsupportedButtonsFootnote(entries: deviceStore.hiddenUnsupportedButtonSlots, profileID: editorStore.selectedDeviceProfileID) }
             }
-        }
+        }.sheet(item: $edit) { request in
+            ButtonBindingSheet(slot: request.slot, original: request.original, profileID: editorStore.selectedDeviceProfileID, supportsModifierChords: deviceStore.selectedDevice?.transport.supportsHIDBackedControls == true) { draft in
+                if isCurrent(request) { editorStore.saveButtonBinding(draft, for: request.slot.slot) }
+            }
+        }.onChange(of: edit.map(isCurrent)) { _, current in if current == false { edit = nil } }
     }
-}
 
-/// Renders a section header separating button groups (e.g. swappable side panels) within the mapping table.
-private struct ButtonGroupHeader: View {
-    let title: String
+    private func bindingRow(_ slot: ButtonSlotDescriptor) -> some View {
+        let binding = editorStore.buttonBinding(for: slot.slot)
+        let editable = deviceStore.isButtonSlotEditable(slot.slot)
+        return ButtonBindingSummary(slot: slot, profileID: editorStore.selectedDeviceProfileID, binding: binding, notice: deviceStore.buttonSlotNotice(slot.slot), clutchDPI: editorStore.buttonBindingClutchDPI(for: slot.slot)) {
+            guard let device = deviceStore.selectedDevice else { return }
+            edit = BindingEdit(slot: slot, original: binding, deviceID: device.id, source: editorStore.currentButtonProfileSource, profile: editorStore.selectedOnboardProfileID)
+        }.disabled(!editable || isBusy)
+    }
 
-    var body: some View { Text(title.uppercased()).font(.system(size: 11, weight: .black, design: .rounded)).foregroundStyle(.white.opacity(0.42)).tracking(0.6).padding(.top, 4).accessibilityAddTraits(.isHeader) }
+    private func isCurrent(_ request: BindingEdit) -> Bool {
+        deviceStore.selectedDevice?.id == request.deviceID && editorStore.currentButtonProfileSource == request.source && editorStore.selectedOnboardProfileID == request.profile && !isBusy && deviceStore.visibleButtonSlots.contains(request.slot) && deviceStore.isButtonSlotEditable(request.slot.slot)
+            && editorStore.buttonBinding(for: request.slot.slot) == request.original
+    }
+
+    /// Captures the binding and its destination together so switching workspaces cannot redirect a save.
+    private struct BindingEdit: Identifiable {
+        let slot: ButtonSlotDescriptor
+        let original: ButtonBindingDraft
+        let deviceID: String
+        let source: ButtonProfileSource?
+        let profile: Int?
+        var id: Int { slot.slot }
+    }
 }
 
 /// Renders the onboard profile pill button UI.
@@ -171,7 +182,7 @@ private struct ProfilePickerPanel: View {
 
     private var selectedNameIsEmpty: Bool { renameName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    private var connectBehaviorBinding: Binding<DeviceConnectBehavior> { Binding(get: { editorStore.connectBehavior }, set: { editorStore.updateConnectBehavior($0) }) }
+    private var connectBehaviorBinding: Binding<DeviceConnectBehavior> { Binding(get: { editorStore.connectBehavior }, set: { behavior in Task { await editorStore.updateConnectBehavior(behavior) } }) }
 
     private var profileListHeight: CGFloat {
         let count = max(1, editorStore.onboardProfileSummaries.count)
@@ -286,11 +297,9 @@ private struct ProfilePickerPanel: View {
                     actionPanelNameField(selectedProfileID: selectedProfileID, selectedSummary: selectedSummary)
                     assignedActions(selectedProfileID: selectedProfileID)
                 }
-            } else {
-                singleSlotActions
             }
 
-            if editorStore.supportsOnboardProfileCRUD && selectedSummary.profileID == 1 { baseProfileWarning }
+            if selectedSummary.profileID == 1 { onConnectActions }
 
             LocalProfileLibraryPanel(editorStore: editorStore, isBusy: isBusy, selectedSlotIsAssigned: selectedSummary.isAssigned, newLocalProfileName: $newLocalProfileName, localProfileRenameNames: $localProfileRenameNames)
         }
@@ -310,7 +319,7 @@ private struct ProfilePickerPanel: View {
     private var baseProfileWarning: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Color(hex: 0xFFD166)).frame(width: 14, height: 14)
-            Text("Synapse will overwrite this profile. Save settings to a stored slot if you want to keep them.").font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundStyle(Color(hex: 0xFFD166).opacity(0.92)).frame(maxWidth: .infinity, alignment: .leading).fixedSize(
+            Text("Synapse can overwrite slot 1. Choose Restore Last Profile to recover your OpenSnek settings on reconnect.").font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundStyle(Color(hex: 0xFFD166).opacity(0.92)).frame(maxWidth: .infinity, alignment: .leading).fixedSize(
                 horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8).background(RoundedRectangle(cornerRadius: 7).fill(Color(hex: 0xFFD166).opacity(0.10))).overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(hex: 0xFFD166).opacity(0.22), lineWidth: 1))
             .accessibilityIdentifier("base-profile-synapse-warning")
@@ -332,7 +341,7 @@ private struct ProfilePickerPanel: View {
         }.controlSize(.small)
     }
 
-    private var singleSlotActions: some View {
+    private var onConnectActions: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On Connect").font(.system(size: 11, weight: .black, design: .rounded)).foregroundStyle(.white.opacity(0.74))
 
@@ -341,7 +350,11 @@ private struct ProfilePickerPanel: View {
                 Text("Restore Last Profile").tag(DeviceConnectBehavior.restoreOpenSnekSettings)
             }.labelsHidden().pickerStyle(.segmented).disabled(isBusy).accessibilityIdentifier("profile-on-connect-picker")
 
-            if editorStore.connectBehavior == .useMouseSettings { singleSlotSynapseWarning }
+            if editorStore.supportsOnboardProfileCRUD {
+                if editorStore.connectBehavior == .useMouseSettings { baseProfileWarning } else { Text("OpenSnek restores this profile when the device reconnects with slot 1 active.").hintTextStyle() }
+            } else if editorStore.connectBehavior == .useMouseSettings {
+                singleSlotSynapseWarning
+            }
         }
     }
 
@@ -454,6 +467,7 @@ private struct ProfileActionPanelShape: Shape {
 /// Stores unsupported buttons footnote data.
 private struct UnsupportedButtonsFootnote: View {
     let entries: [DocumentedButtonSlot]
+    let profileID: DeviceProfileID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -472,7 +486,7 @@ private struct UnsupportedButtonsFootnote: View {
         }
     }
 
-    private var unsupportedRows: some View { VStack(alignment: .leading, spacing: 6) { ForEach(entries) { entry in UnsupportedButtonFootnoteRow(entry: entry) } } }
+    private var unsupportedRows: some View { VStack(alignment: .leading, spacing: 6) { ForEach(entries) { entry in UnsupportedButtonFootnoteRow(entry: entry, profileID: profileID) } } }
 
     private var footnoteBackground: some View { RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.035)).overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1)) }
 }
@@ -480,8 +494,13 @@ private struct UnsupportedButtonsFootnote: View {
 /// Renders the unsupported button footnote row UI.
 private struct UnsupportedButtonFootnoteRow: View {
     let entry: DocumentedButtonSlot
+    let profileID: DeviceProfileID?
 
-    var body: some View { Text("\(entry.descriptor.friendlyName): \(entry.note ?? entry.access.defaultNotice ?? "Unsupported")").font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.62)).fixedSize(horizontal: false, vertical: true) }
+    var body: some View {
+        MouseBindingLabel(text: "\(entry.descriptor.friendlyName): \(entry.note ?? entry.access.defaultNotice ?? "Unsupported")", icon: MouseBindingIcon.position(for: entry.slot, profile: profileID), size: 20).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(
+            .white.opacity(0.62)
+        ).fixedSize(horizontal: false, vertical: true)
+    }
 }
 
 /// Renders the labeled control row UI.
@@ -497,215 +516,5 @@ struct LabeledControlRow<Control: View>: View {
 
             control().frame(maxWidth: .infinity, alignment: .trailing)
         }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Stores button binding row model data.
-private struct ButtonBindingRowModel: Identifiable, Equatable {
-    let slot: Int
-    let friendlyName: String
-    let group: String?
-    let isEditable: Bool
-    let selectedKind: ButtonBindingKind
-    let turboEligible: Bool
-    let clutchDPI: Int
-    let keyboardHidKey: Int
-    let keyboardHidModifiers: Int
-    let supportsKeyboardModifierChords: Bool
-    let turboEnabled: Bool
-    let turboRatePressesPerSecond: Int
-    let notice: String?
-
-    var id: Int { slot }
-}
-
-/// Renders the button binding row UI.
-private struct ButtonBindingRow: View {
-    let editorStore: EditorStore
-    let row: ButtonBindingRowModel
-
-    var body: some View {
-        _ = editorStore.usbButtonProfilesRevision
-        let profileID = editorStore.selectedDeviceProfileID
-        return VStack(alignment: .leading, spacing: 8) {
-            ButtonBindingHeaderRow(editorStore: editorStore, row: row, profileID: profileID)
-            keyboardSection
-            dpiClutchSection(profileID: profileID)
-            turboSection
-            noticeSection
-        }.padding(8).opacity(row.isEditable ? 1.0 : 0.75).background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.04)).overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1)))
-    }
-
-    @ViewBuilder private var keyboardSection: some View { if row.selectedKind == .keyboardSimple || row.selectedKind.isMediaKey { ButtonBindingKeyboardControls(editorStore: editorStore, row: row) } }
-
-    @ViewBuilder private func dpiClutchSection(profileID: DeviceProfileID?) -> some View { if row.selectedKind == .dpiClutch { ButtonBindingDpiClutchControls(editorStore: editorStore, row: row, profileID: profileID) } }
-
-    @ViewBuilder private var turboSection: some View { if row.turboEligible { ButtonBindingTurboControls(editorStore: editorStore, row: row) } }
-
-    @ViewBuilder private var noticeSection: some View { if let notice = row.notice { ButtonBindingNoticeRow(notice: notice) } }
-}
-
-/// Renders the button binding header row UI.
-private struct ButtonBindingHeaderRow: View {
-    let editorStore: EditorStore
-    let row: ButtonBindingRowModel
-    let profileID: DeviceProfileID?
-
-    private static func categoryKind(for kind: ButtonBindingKind) -> ButtonBindingKind { kind.isMediaKey ? .keyboardSimple : kind }
-
-    /// The "Default" option names the factory function (for example "Default: Middle Click"), so the row shows the button function.
-    private func optionLabel(for kind: ButtonBindingKind) -> String {
-        guard kind == .default, let function = ButtonBindingSupport.defaultFunctionLabel(for: row.slot, profileID: profileID) else { return kind.label }
-        return "Default: \(function)"
-    }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(row.friendlyName).font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(.white).accessibilityIdentifier("button-binding-row-\(row.slot)")
-
-            Spacer(minLength: 12)
-
-            // Media functions are in the keyboard category. The top-level list omits them and shows the keyboard category for them.
-            Picker("", selection: Binding(get: { Self.categoryKind(for: editorStore.buttonBindingKind(for: row.slot)) }, set: { editorStore.updateButtonBindingKind(slot: row.slot, kind: $0) })) {
-                ForEach(ButtonBindingSupport.availableButtonBindingKinds(for: row.slot, profileID: profileID).filter { !$0.isMediaKey }) { kind in Text(optionLabel(for: kind)).tag(kind) }
-            }.labelsHidden().pickerStyle(.menu).frame(width: 220, alignment: .trailing).disabled(!row.isEditable).accessibilityIdentifier("button-binding-kind-picker-\(row.slot)")
-        }
-    }
-}
-
-/// Renders the button binding keyboard controls UI: a key or shortcut, or (where offered) a media function.
-private struct ButtonBindingKeyboardControls: View {
-    let editorStore: EditorStore
-    let row: ButtonBindingRowModel
-
-    private var mediaKinds: [ButtonBindingKind] { ButtonBindingSupport.availableButtonBindingKinds(for: row.slot, profileID: editorStore.selectedDeviceProfileID).filter(\.isMediaKey) }
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            if !mediaKinds.isEmpty { functionChooser }
-            if !row.selectedKind.isMediaKey {
-                HStack(alignment: .center, spacing: 12) {
-                    Spacer()
-                    KeyboardBindingEditor(hidKey: row.keyboardHidKey, hidModifiers: row.keyboardHidModifiers, supportsModifierChords: row.supportsKeyboardModifierChords, isEditable: row.isEditable) { selection in
-                        editorStore.updateButtonBindingKeyboardShortcut(slot: row.slot, hidKey: selection.hidKey, hidModifiers: selection.hidModifiers)
-                    }
-                }
-            }
-        }
-    }
-
-    private var functionChooser: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Spacer()
-            Text("Function").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.72))
-            Picker("", selection: Binding(get: { editorStore.buttonBindingKind(for: row.slot).isMediaKey ? editorStore.buttonBindingKind(for: row.slot) : .keyboardSimple }, set: { editorStore.updateButtonBindingKind(slot: row.slot, kind: $0) })) {
-                Text("Key / Shortcut").tag(ButtonBindingKind.keyboardSimple)
-                ForEach(mediaKinds) { kind in Text(kind.mediaLabel).tag(kind) }
-            }.labelsHidden().pickerStyle(.menu).frame(width: 220, alignment: .trailing).disabled(!row.isEditable).accessibilityIdentifier("button-binding-function-picker-\(row.slot)")
-        }
-    }
-}
-
-/// Renders the button binding DPI clutch controls UI.
-private struct ButtonBindingDpiClutchControls: View {
-    let editorStore: EditorStore
-    let row: ButtonBindingRowModel
-    let profileID: DeviceProfileID?
-
-    private var dpiRange: ClosedRange<Int> { DeviceProfiles.dpiRange(for: profileID) }
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            clutchValueRow
-            clutchSliderRow
-        }
-    }
-
-    private var clutchValueRow: some View {
-        HStack {
-            Spacer()
-            HStack(spacing: 8) {
-                Text("Clutch DPI").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.72))
-                DpiValueField(placeholder: "400", value: editorStore.buttonBindingClutchDPI(for: row.slot), width: 120, alignment: .center, isDisabled: !row.isEditable, accessibilityIdentifier: "button-binding-clutch-dpi-field-\(row.slot)") { parsed in
-                    editorStore.updateButtonBindingClutchDPI(slot: row.slot, dpi: parsed)
-                }
-            }.frame(width: 300, alignment: .trailing)
-        }
-    }
-
-    private var clutchSliderRow: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            Text("100").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.62))
-
-            clutchSlider
-
-            Text("\(dpiRange.upperBound)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.62))
-
-            Text("\(row.clutchDPI)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(.white.opacity(0.76)).frame(width: 56, alignment: .trailing)
-        }
-    }
-
-    private var clutchSlider: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Slider(
-                value: Binding(
-                    get: { DeviceProfiles.dpiSliderPosition(for: editorStore.buttonBindingClutchDPI(for: row.slot), profileID: profileID) }, set: { newPosition in editorStore.updateButtonBindingClutchDPI(slot: row.slot, dpi: DeviceProfiles.dpi(forSliderPosition: newPosition, profileID: profileID)) }
-                ), in: 0...1
-            ).frame(width: 140).disabled(!row.isEditable).accessibilityIdentifier("button-binding-clutch-dpi-slider-\(row.slot)")
-
-            DpiSliderScaleMarkers(profileID: profileID, markerColor: Color.white.opacity(0.84), compact: true).frame(width: 140)
-        }.frame(width: 140)
-    }
-}
-
-/// Renders the button binding turbo controls UI.
-private struct ButtonBindingTurboControls: View {
-    let editorStore: EditorStore
-    let row: ButtonBindingRowModel
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            HStack(spacing: 8) {
-                Spacer()
-                turboToggle
-            }
-
-            if row.turboEnabled {
-                turboRateControls
-                ButtonBindingNoticeRow(notice: "Turbo rate: 1..20 presses per second")
-            }
-        }
-    }
-
-    private var turboToggle: some View {
-        Toggle("Turbo", isOn: Binding(get: { editorStore.buttonBindingTurboEnabled(for: row.slot) }, set: { editorStore.updateButtonBindingTurboEnabled(slot: row.slot, enabled: $0) })).toggleStyle(.switch).font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.76))
-            .disabled(!row.isEditable).accessibilityIdentifier("button-binding-turbo-toggle-\(row.slot)")
-    }
-
-    private var turboRateControls: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            Text("Slow").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.62))
-
-            Slider(value: Binding(get: { Double(editorStore.buttonBindingTurboRatePressesPerSecond(for: row.slot)) }, set: { editorStore.updateButtonBindingTurboPressesPerSecond(slot: row.slot, pressesPerSecond: Int(round($0))) }), in: 1...20).frame(width: 140).disabled(!row.isEditable)
-                .accessibilityIdentifier("button-binding-turbo-rate-slider-\(row.slot)")
-
-            Text("Fast").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.62))
-
-            Text("\(row.turboRatePressesPerSecond)/s").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(.white.opacity(0.78)).frame(width: 54, alignment: .trailing)
-        }
-    }
-}
-
-/// Renders the button binding notice row UI.
-private struct ButtonBindingNoticeRow: View {
-    let notice: String
-
-    var body: some View {
-        HStack {
-            Spacer()
-            Text(notice).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.58))
-        }
     }
 }

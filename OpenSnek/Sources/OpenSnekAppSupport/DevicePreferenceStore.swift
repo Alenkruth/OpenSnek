@@ -118,6 +118,9 @@ public struct PersistedDeviceSettingsSnapshot: Codable, Hashable, Sendable {
     public var pollRate: Int?
     public var sleepTimeout: Int?
     public var lowBatteryThresholdRaw: Int?
+    // Older Bluetooth snapshots stored the slider default even when the device had no threshold control.
+    public var explicitBluetoothThresholdRaw: Int?
+
     public var scrollMode: Int?
     public var scrollAcceleration: Bool?
     public var scrollSmartReel: Bool?
@@ -126,6 +129,11 @@ public struct PersistedDeviceSettingsSnapshot: Codable, Hashable, Sendable {
     public var lightingEffect: LightingEffectPatch?
     public var usbLightingZoneID: String
     public var buttonBindings: [Int: ButtonBindingDraft]
+
+    public func restorableThreshold(for device: MouseDevice) -> Int? {
+        guard device.supportsLowBatteryThresholdControls else { return nil }
+        return device.transport == .bluetooth ? explicitBluetoothThresholdRaw : lowBatteryThresholdRaw
+    }
 
     public init(
         stageCount: Int, stageValues: [Int], stagePairs: [DpiPair], activeStage: Int, pollRate: Int?, sleepTimeout: Int?, lowBatteryThresholdRaw: Int?, scrollMode: Int?, scrollAcceleration: Bool?, scrollSmartReel: Bool?, ledBrightness: Int?, primaryLightingColor: RGBColor?,
@@ -294,6 +302,23 @@ public final class DevicePreferenceStore: @unchecked Sendable {
         let rawValue = defaults.string(forKey: selectedLocalProfileKey(device: device)) ?? defaults.string(forKey: selectedLocalProfileLegacyKey(device: device))
         return rawValue.flatMap(UUID.init(uuidString:))
     }
+
+    public func baseProfileRestoreSnapshot(device: MouseDevice) -> OnboardProfileSnapshot? {
+        guard let data = defaults.data(forKey: baseProfileRestoreKey(device: device)), let snapshot = try? JSONDecoder().decode(OnboardProfileSnapshot.self, from: data), snapshot.profileID == 1 else { return nil }
+        return snapshot
+    }
+
+    public func setBaseProfileRestoreSnapshot(_ snapshot: OnboardProfileSnapshot?, device: MouseDevice) {
+        let key = baseProfileRestoreKey(device: device)
+        guard let snapshot else {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        guard settingStorageEnabled, snapshot.profileID == 1, let data = try? JSONEncoder().encode(snapshot) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    private func baseProfileRestoreKey(device: MouseDevice) -> String { "baseProfileRestore.\(DevicePersistenceKeys.key(for: device))" }
 
     public func persistDeviceSettingsSnapshot(_ snapshot: PersistedDeviceSettingsSnapshot, device: MouseDevice) {
         guard settingStorageEnabled else { return }

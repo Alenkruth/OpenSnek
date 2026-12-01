@@ -4,6 +4,7 @@ import OpenSnekCore
 /// Renders the device sidebar view UI.
 struct DeviceSidebarView: View {
     let deviceStore: DeviceStore
+    @Binding var showsSettings: Bool
 
     var body: some View {
         ZStack {
@@ -29,7 +30,11 @@ struct DeviceSidebarView: View {
 
             Spacer(minLength: 8)
 
-            SettingsLink { Image(systemName: "gearshape").font(.system(size: 11, weight: .bold)) }.buttonStyle(.bordered).controlSize(.small)
+            Button {
+                showsSettings.toggle()
+            } label: {
+                Image(systemName: showsSettings ? "gearshape.fill" : "gearshape").font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Settings").accessibilityAddTraits(showsSettings ? .isSelected : []).help("Settings")
         }
     }
 
@@ -47,9 +52,10 @@ struct DeviceSidebarView: View {
 
     private func deviceButton(_ device: MouseDevice) -> some View {
         Button {
+            showsSettings = false
             deviceStore.selectDevice(device.id)
         } label: {
-            DeviceRow(device: device, isSelected: deviceStore.selectedDeviceID == device.id)
+            DeviceRow(device: device, isSelected: !showsSettings && deviceStore.selectedDeviceID == device.id)
         }.buttonStyle(.plain).accessibilityIdentifier("device-row-\(device.id)")
     }
 
@@ -129,7 +135,8 @@ struct DeviceRow: View {
         let borderStroke = isSelected ? Color.white.opacity(0.30) : Color.white.opacity(0.10)
 
         HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                if let mouse = MouseBindingIcon.image(named: "mouse") { Image(nsImage: mouse).resizable().scaledToFit().frame(width: 22, height: 22).foregroundStyle(.white).accessibilityHidden(true) }
                 Text(device.product_name).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier(
                     "device-row-name-\(device.id)"
                 ).accessibilityLabel(device.product_name)
