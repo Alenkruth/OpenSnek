@@ -74,7 +74,7 @@ enum MouseBindingIcon {
         case .scrollRight: "wheel-right"
         case .dpiCycle: "top-center"
         case .dpiClutch: "thumb-trigger"
-        case .default, .keyboardSimple, .clearLayer: nil
+        case .default, .keyboardSimple, .clearLayer, .mediaPlayPause, .mediaNextTrack, .mediaPreviousTrack, .mediaVolumeUp, .mediaVolumeDown, .mediaMute: nil
         }
     }
 

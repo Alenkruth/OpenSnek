@@ -43,6 +43,7 @@ OpenSnek is an open source native macOS app for configuring supported Razer devi
 | Basilisk V3 Pro | ![Wired USB][usb] ![2.4 GHz dongle][dongle] ![Bluetooth][bt] | Bluetooth lighting is limited to static colors. |
 | Basilisk V3 35K | ![Wired USB][usb] | |
 | Basilisk Mobile | ![Wired USB][usb] ![2.4 GHz dongle][dongle] ![Bluetooth][bt] | Bluetooth brightness resets when the mouse turns on. |
+| Basilisk V3 Pro 35K | ![Bluetooth][bt] | Spectrum, Pulse and the sleep timer are experimental. Spectrum and Pulse apply to the live lighting only. Profile rename does not work. No USB or dongle support. |
 | Basilisk V3 Pro 35K Phantom Green Edition | ![Wired USB][usb]† ![2.4 GHz dongle][dongle]† ![Bluetooth][bt] | No onboard profile management or USB software lighting. |
 | Orochi V2 | ![Bluetooth][bt] | No dongle support. |
 | Naga Pro | ![Wired USB][usb] ![2.4 GHz dongle][dongle] ![Bluetooth][bt] | No scroll-wheel settings |

@@ -16,7 +16,7 @@ final class MouseBindingIconTests: XCTestCase {
         for kind in ButtonBindingKind.allCases {
             let image = MouseBindingIcon.image(named: MouseBindingIcon.action(for: kind))
             switch kind {
-            case .keyboardSimple, .default, .clearLayer: XCTAssertNil(image)
+            case .keyboardSimple, .default, .clearLayer, .mediaPlayPause, .mediaNextTrack, .mediaPreviousTrack, .mediaVolumeUp, .mediaVolumeDown, .mediaMute: XCTAssertNil(image)
             default: XCTAssertNotNil(image, kind.label)
             }
         }

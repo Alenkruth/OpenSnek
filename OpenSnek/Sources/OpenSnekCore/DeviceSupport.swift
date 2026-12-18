@@ -289,6 +289,12 @@ public struct DeviceProfile: Hashable, Sendable {
     /// store a write sent with the generic transaction ID but only apply it live when the
     /// write carries the slot's own vendor ID, as Synapse sends it.
     public let usbButtonWriteTransactionIDs: [Int: UInt8]
+    /// True when the editor offers built-in effects with onboard profiles. The app applies them to the live lighting only, because the mouse cannot store them.
+    public let appliesLightingEffectsLiveWithOnboardProfiles: Bool
+    /// True when the app reads the hardware-active DPI to find the active stage, because the mouse sends no passive DPI reports that follow its DPI button.
+    public let pollsLiveDPIStageWithOnboardProfiles: Bool
+    /// True for profile-mode behavior that other mice do not use yet: no error for the rejected base-profile metadata read, a read of every visible button slot, and a longer wait for profile-write ACKs.
+    public let usesExtendedProfileSessionHandling: Bool
 
     public init(
         id: DeviceProfileID, productName: String, transport: DeviceTransportKind, supportedProducts: Set<Int>, usbTransactionID: UInt8? = nil, buttonLayout: ButtonSlotLayout, supportsAdvancedLightingEffects: Bool, supportedLightingEffects: [LightingEffectKind] = LightingEffectKind.allCases,
@@ -296,7 +302,7 @@ public struct DeviceProfile: Hashable, Sendable {
         supportsIndependentXYDPI: Bool = false, supportsScrollModeControls: Bool = false, supportsLightingBrightnessControls: Bool = false, supportsLightingStateReads: Bool = true, usesProjectedDPIStageWriteReadback: Bool = false, onboardProfileSupport: OnboardProfileSupport = .unavailable,
         onboardProfileCount: Int = 1, formFactor: DeviceFormFactor = .mouse, supportsDPIControls: Bool = true, supportsPollRateControls: Bool = true, supportsPowerManagementControls: Bool = true, supportsButtonRemapControls: Bool = true, usbBrightnessLEDIDs: [UInt8]? = nil,
         usbBrightnessReadLEDIDs: [UInt8]? = nil, bluetoothStoredLightingTarget: UInt8? = nil, minimumLightingBrightness: Int = 0, usbPollRateProtocol: USBPollRateProtocol = .standard, supportedPollRates: [Int] = [125, 500, 1000], isLocallyValidated: Bool = true,
-        usbButtonWriteTransactionIDs: [Int: UInt8] = [:]
+        usbButtonWriteTransactionIDs: [Int: UInt8] = [:], appliesLightingEffectsLiveWithOnboardProfiles: Bool = false, pollsLiveDPIStageWithOnboardProfiles: Bool = false, usesExtendedProfileSessionHandling: Bool = false
     ) {
         self.id = id
         self.productName = productName
@@ -331,6 +337,9 @@ public struct DeviceProfile: Hashable, Sendable {
         self.supportedPollRates = supportedPollRates
         self.isLocallyValidated = isLocallyValidated
         self.usbButtonWriteTransactionIDs = usbButtonWriteTransactionIDs
+        self.appliesLightingEffectsLiveWithOnboardProfiles = appliesLightingEffectsLiveWithOnboardProfiles
+        self.pollsLiveDPIStageWithOnboardProfiles = pollsLiveDPIStageWithOnboardProfiles
+        self.usesExtendedProfileSessionHandling = usesExtendedProfileSessionHandling
     }
 
     public func matches(vendorID: Int, productID: Int, transport: DeviceTransportKind) -> Bool {
@@ -639,16 +648,27 @@ public enum DeviceProfiles {
     public static let basiliskV3Pro35KPhantomGreenBluetooth = basiliskV3ProBluetoothFamilyProfile(
         id: .basiliskV3Pro35K, productName: "Basilisk V3 Pro 35K Phantom Green Edition", supportedProducts: [0x00D8], maximumDPI: 35_000, lightingZones: basiliskV3Pro35KPhantomGreenLightingZones, onboardProfileSupport: .unavailable, isLocallyValidated: false)
 
+    // The standard (opaque) Basilisk V3 Pro 35K has the logo LED that the Phantom Green Edition lacks. It keeps the
+    // default scroll wheel, logo, and underglow zones. OpenRazer lists the USB IDs 0x00CC (wired) and 0x00CD
+    // (receiver). OpenSnek maps Bluetooth only. The profile has its own ID. It uses the 35K DPI ceiling, the 0-255 battery scale
+    // and the clutch defaults of the Phantom Green Edition. This unit answers the `03 84` metadata read for stored profiles.
+    // The built-in base profile rejects that read, as on the V3 Pro. Shared mapped onboard profile support is therefore on.
+    public static let basiliskV3Pro35KBluetooth = basiliskV3ProBluetoothFamilyProfile(
+        id: .basiliskV3Pro35KStandard, productName: "Basilisk V3 Pro 35K", supportedProducts: [0x00CE], maximumDPI: 35_000, isLocallyValidated: false, supportedLightingEffects: [.staticColor, .spectrum, .pulseRandom, .pulseSingle], appliesLightingEffectsLiveWithOnboardProfiles: true,
+        buttonSlots: basiliskV3Pro35KBluetoothButtonSlots, documentedButtonSlots: basiliskV3Pro35KBluetoothReadOnlyButtonSlots, writableButtonSlots: basiliskV3FamilyButtonSlots.map(\.slot), pollsLiveDPIStageWithOnboardProfiles: true, usesExtendedProfileSessionHandling: true)
+
     private static func basiliskV3ProBluetoothFamilyProfile(
-        id: DeviceProfileID, productName: String, supportedProducts: Set<Int>, maximumDPI: Int, lightingZones: [USBLightingZoneDescriptor] = basiliskV335KUSBLightingZones, onboardProfileSupport: OnboardProfileSupport = .mappedCore, isLocallyValidated: Bool = true
+        id: DeviceProfileID, productName: String, supportedProducts: Set<Int>, maximumDPI: Int, lightingZones: [USBLightingZoneDescriptor] = basiliskV335KUSBLightingZones, onboardProfileSupport: OnboardProfileSupport = .mappedCore, isLocallyValidated: Bool = true,
+        supportedLightingEffects: [LightingEffectKind] = [.staticColor], appliesLightingEffectsLiveWithOnboardProfiles: Bool = false, buttonSlots: [ButtonSlotDescriptor] = basiliskV3FamilyButtonSlots, documentedButtonSlots: [DocumentedButtonSlot] = basiliskV3ProBluetoothDocumentedReadOnlySlots,
+        writableButtonSlots: [Int]? = nil, pollsLiveDPIStageWithOnboardProfiles: Bool = false, usesExtendedProfileSessionHandling: Bool = false
     ) -> DeviceProfile {
         DeviceProfile(
-            id: id, productName: productName, transport: .bluetooth, supportedProducts: supportedProducts,
-            buttonLayout: ButtonSlotLayout(visibleSlots: basiliskV3FamilyButtonSlots, writableSlots: basiliskV3FamilyButtonSlots.map(\.slot), documentedSlots: basiliskV3ProBluetoothDocumentedReadOnlySlots), supportsAdvancedLightingEffects: false, supportedLightingEffects: [.staticColor],
-            usbLightingLEDIDs: lightingZones.flatMap(\.ledIDs), usbLightingZones: lightingZones,
+            id: id, productName: productName, transport: .bluetooth, supportedProducts: supportedProducts, buttonLayout: ButtonSlotLayout(visibleSlots: buttonSlots, writableSlots: writableButtonSlots ?? buttonSlots.map(\.slot), documentedSlots: documentedButtonSlots),
+            supportsAdvancedLightingEffects: supportedLightingEffects != [.staticColor], supportedLightingEffects: supportedLightingEffects, usbLightingLEDIDs: lightingZones.flatMap(\.ledIDs), usbLightingZones: lightingZones,
             passiveDPIInput: PassiveDPIInputDescriptor(
                 usagePage: 0x01, usage: 0x02, reportID: 0x05, subtype: 0x02, heartbeatSubtype: 0x10, profileSwitchPrefixes: [[0x05, 0x05, 0x39, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]], profileSwitchPreludePrefixes: [[0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]], minInputReportSize: 7,
-                maxFeatureReportSize: 1, maximumDPI: maximumDPI), supportsIndependentXYDPI: true, supportsLightingBrightnessControls: true, onboardProfileSupport: onboardProfileSupport, onboardProfileCount: onboardProfileSupport.isSupported ? 5 : 1, isLocallyValidated: isLocallyValidated)
+                maxFeatureReportSize: 1, maximumDPI: maximumDPI), supportsIndependentXYDPI: true, supportsLightingBrightnessControls: true, onboardProfileSupport: onboardProfileSupport, onboardProfileCount: onboardProfileSupport.isSupported ? 5 : 1, isLocallyValidated: isLocallyValidated,
+            appliesLightingEffectsLiveWithOnboardProfiles: appliesLightingEffectsLiveWithOnboardProfiles, pollsLiveDPIStageWithOnboardProfiles: pollsLiveDPIStageWithOnboardProfiles, usesExtendedProfileSessionHandling: usesExtendedProfileSessionHandling)
     }
 
     public static let orochiV2BluetoothButtonSlots: [ButtonSlotDescriptor] = [
@@ -1020,13 +1040,20 @@ public enum DeviceProfiles {
         usbBrightnessLEDIDs: [0x00], usbBrightnessReadLEDIDs: mouseDockProUSBBrightnessReadLEDIDs, isLocallyValidated: false)
 
     public static let all: [DeviceProfile] = [
-        basiliskV3XUSB, basiliskV3USB, basiliskV3ProUSB, basiliskV335KUSB, basiliskV3Pro35KPhantomGreenUSB, basiliskV3XBluetooth, basiliskV3ProBluetooth, basiliskV3Pro35KPhantomGreenBluetooth, orochiV2Bluetooth, nagaProUSB, nagaProBluetooth, nagaV2ProUSB, nagaV2ProBluetooth, nagaV2HyperspeedUSB,
-        nagaV2HyperspeedBluetooth, nagaV3ProUSB, nagaV3ProBluetooth, basiliskV4HyperspeedBluetooth, basiliskV4HyperspeedUSB, basiliskV4HyperspeedWiredUSB, basiliskMobileBluetooth, basiliskMobileUSB, basiliskUSB, lanceheadTEUSB, huntsmanMiniUSB, tartarusProUSB, mouseDockUSB, mouseDockProUSB
+        basiliskV3XUSB, basiliskV3USB, basiliskV3ProUSB, basiliskV335KUSB, basiliskV3Pro35KPhantomGreenUSB, basiliskV3XBluetooth, basiliskV3ProBluetooth, basiliskV3Pro35KBluetooth, basiliskV3Pro35KPhantomGreenBluetooth, orochiV2Bluetooth, nagaProUSB, nagaProBluetooth, nagaV2ProUSB,
+        nagaV2ProBluetooth, nagaV2HyperspeedUSB, nagaV2HyperspeedBluetooth, nagaV3ProUSB, nagaV3ProBluetooth, basiliskV4HyperspeedBluetooth, basiliskV4HyperspeedUSB, basiliskV4HyperspeedWiredUSB, basiliskMobileBluetooth, basiliskMobileUSB, basiliskUSB, lanceheadTEUSB, huntsmanMiniUSB,
+        tartarusProUSB, mouseDockUSB, mouseDockProUSB
     ]
 
     public static func resolve(vendorID: Int, productID: Int, transport: DeviceTransportKind) -> DeviceProfile? { all.first(where: { $0.matches(vendorID: vendorID, productID: productID, transport: transport) }) }
 
+    /// The run-together name that the Phantom Green Edition advertises. The marketing name of the standard 35K normalizes
+    /// to the same string. This exact advertised string stays pinned to the Phantom Green profile. The PID identifies the
+    /// standard 35K when HID discovery is available.
+    private static let phantomGreenAdvertisedName = "BSKV3P 35K"
+
     public static func resolveBluetoothFallback(name: String?) -> DeviceProfile? {
+        if name?.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(phantomGreenAdvertisedName) == .orderedSame { return basiliskV3Pro35KPhantomGreenBluetooth }
         // The most specific match wins so "BSKV3P 35K" is not claimed by "Basilisk V3 Pro"; ties keep `all` order.
         let ranked = all.filter { $0.transport == .bluetooth }.compactMap { profile in BluetoothNameMatcher.matchRank(name, profile.productName).map { (profile, $0) } }
         return ranked.max(by: { $0.1 < $1.1 })?.0
@@ -1041,7 +1068,7 @@ public enum DeviceProfiles {
         case .basiliskV3: return 26_000
         case .basiliskV3Pro: return 30_000
         case .basiliskV335K: return 35_000
-        case .basiliskV3Pro35K: return 35_000
+        case .basiliskV3Pro35K, .basiliskV3Pro35KStandard: return 35_000
         case .orochiV2: return 18_000
         case .nagaPro: return 20_000
         case .nagaV2Pro: return 30_000
@@ -1160,7 +1187,7 @@ public enum DeviceProfiles {
 
     public static func supportsIndependentXYDPI(for profileID: DeviceProfileID?) -> Bool {
         switch profileID {
-        case .basiliskV4Hyperspeed, .basiliskMobile, .basiliskV3, .basiliskV3Pro, .basiliskV335K, .basiliskV3Pro35K, .nagaV3Pro, .basilisk, .lanceheadTournamentEdition: return true
+        case .basiliskV4Hyperspeed, .basiliskMobile, .basiliskV3, .basiliskV3Pro, .basiliskV335K, .basiliskV3Pro35K, .basiliskV3Pro35KStandard, .nagaV3Pro, .basilisk, .lanceheadTournamentEdition: return true
         case .basiliskV4HyperspeedWired, .basiliskV3XHyperspeed, .orochiV2, .nagaPro, .nagaV2Pro, .nagaV2Hyperspeed, .huntsmanMini, .tartarusPro, .mouseDock, .mouseDockPro, nil: return false
         }
     }

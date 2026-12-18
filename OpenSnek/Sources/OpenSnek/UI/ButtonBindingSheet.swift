@@ -15,7 +15,8 @@ struct ButtonBindingSummary: View {
         switch binding.kind {
         case .keyboardSimple: AppStateKeyboardSupport.keyboardDisplayLabel(forHidKey: binding.hidKey, hidModifiers: binding.hidModifiers)
         case .dpiClutch: "DPI Clutch · \(clutchDPI) DPI"
-        default: binding.kind.label
+        case .default: ButtonBindingSupport.defaultFunctionLabel(for: slot.slot, profileID: profileID).map { "Default: \($0)" } ?? binding.kind.label
+        default: binding.kind.mediaLabel
         }
     }
 
@@ -114,7 +115,13 @@ struct ButtonBindingSheet: View {
         }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("button-binding-kind-picker-\(slot.slot)")
     }
 
-    @ViewBuilder private func actionLabel(for kind: ButtonBindingKind) -> some View { if kind == .keyboardSimple { Label(kind.label, systemImage: "keyboard").labelStyle(.titleAndIcon) } else { MouseBindingLabel(text: kind.label, icon: MouseBindingIcon.action(for: kind), size: nil) } }
+    @ViewBuilder private func actionLabel(for kind: ButtonBindingKind) -> some View { if kind == .keyboardSimple { Label(kind.label, systemImage: "keyboard").labelStyle(.titleAndIcon) } else { MouseBindingLabel(text: optionLabel(for: kind), icon: MouseBindingIcon.action(for: kind), size: nil) } }
+
+    /// The Default option names the factory function (for example "Default: Middle Click"). Media functions use their short names.
+    private func optionLabel(for kind: ButtonBindingKind) -> String {
+        if kind == .default, let function = ButtonBindingSupport.defaultFunctionLabel(for: slot.slot, profileID: profileID) { return "Default: \(function)" }
+        return kind.mediaLabel
+    }
 
     private var clutchControls: some View {
         let range = DeviceProfiles.dpiRange(for: profileID)
@@ -162,7 +169,7 @@ private enum ButtonActionGroup: String, CaseIterable {
 
     init(kind: ButtonBindingKind) {
         switch kind {
-        case .keyboardSimple: self = .keyboard
+        case .keyboardSimple, .mediaPlayPause, .mediaNextTrack, .mediaPreviousTrack, .mediaVolumeUp, .mediaVolumeDown, .mediaMute: self = .keyboard
         case .leftClick, .middleClick, .rightClick: self = .clicks
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight: self = .wheel
         case .mouseBack, .mouseForward: self = .navigation
